@@ -49,10 +49,20 @@ try {
   assert.equal(state.repos.length, 0);
   assert.equal(state.health.github.ok, true);
   assert.equal(state.health.claude.ok, true);
+  assert.equal(state.health.codex.ok, true);
   await page.getByRole('button', { name: 'Settings & connections', exact: true }).click();
   assert.equal(await page.getByLabel('Git download timeout (minutes)').inputValue(), '5');
   await page.getByLabel('Git download timeout (minutes)').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(os.tmpdir(), 'review-studio-download-settings.png') });
+  await page.getByLabel('Review provider', { exact: true }).selectOption('codex');
+  await page.getByRole('button', { name: 'Save workflow settings' }).click();
+  await page.getByRole('status').filter({ hasText: 'Workflow settings saved' }).waitFor();
+  assert.equal(
+    (await (await fetch(origin + '/api/state')).json()).settings.reviewProvider,
+    'codex',
+  );
+  await page.getByLabel('Review provider', { exact: true }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(os.tmpdir(), 'review-studio-codex-packaged.png') });
   await page.getByText('Start Review Studio at login', { exact: true }).waitFor();
   await page
     .getByRole('heading', { name: 'Notifications & attention badge' })
@@ -129,6 +139,13 @@ try {
       .toBe('');
     await fixture.setClaudeFailure('API Error: 503 Service unavailable');
     await fetch(origin + '/api/health');
+    assert.equal(await app.evaluate(({ app }) => app.dock.getBadge()), '');
+    const { token } = await (await fetch(origin + '/api/session')).json();
+    await fetch(origin + '/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-Studio-Token': token },
+      body: JSON.stringify({ reviewProvider: 'claude' }),
+    });
     await expect
       .poll(() => app.evaluate(({ app }) => app.dock.getBadge()), { timeout: 20000 })
       .toBe('1');

@@ -8,6 +8,48 @@ export function dismissAttention(store, snapshot, keys) {
   store.set('dismissedAttention', dismissed);
 }
 
+// Recheck after GitHub I/O: recovery, queue actions or a newer review may have
+// changed the job while the request was in flight.
+export async function retryAttentionReview(store, engine, id) {
+  const eligible = () => {
+    const job = store.job(id);
+    if (!job || !(job.status === 'failed' || (job.status === 'queued' && job.retry_at)))
+      return null;
+    const repo = store.db.prepare('SELECT enabled,archived FROM repos WHERE id=?').get(job.repo);
+    const latest = store.db
+      .prepare('SELECT id FROM jobs WHERE pr_id=? ORDER BY rowid DESC LIMIT 1')
+      .get(job.pr_id);
+    return repo?.enabled && !repo.archived && latest?.id === id ? job : null;
+  };
+  let job = eligible();
+  if (!job || engine.closing) return { status: 'skipped', reason: 'Review is no longer eligible.' };
+  const pr = await engine.fetchPR(job.repo, job.number);
+  if (engine.closing) return { status: 'skipped', reason: 'App is stopping.' };
+  engine.upsert(job.repo, pr);
+  job = eligible();
+  if (!job) return { status: 'skipped', reason: 'Review changed while checking GitHub.' };
+  if (pr.state !== 'OPEN' || pr.isDraft)
+    return { status: 'skipped', reason: pr.isDraft ? 'PR is a draft.' : 'PR is closed or merged.' };
+  return store.transaction(() => {
+    if (job.status === 'queued')
+      store.db
+        .prepare("UPDATE jobs SET status='cancelled',finished_at=?,retry_at=NULL WHERE id=?")
+        .run(new Date().toISOString(), id);
+    const newId = store.enqueue(job.pr_id, job.instructions);
+    store.db
+      .prepare(
+        'UPDATE jobs SET recovery_pending=0,recovery_check_at=NULL,recovery_note=? WHERE id=?',
+      )
+      .run('Superseded by a manually queued retry.', id);
+    store.event(
+      'info',
+      `Retry queued for ${job.pr_id} using ${store.get('reviewProvider')}.`,
+      newId,
+    );
+    return { status: 'queued', id: newId };
+  });
+}
+
 export function attentionSnapshot(store, health, operations = []) {
   const items = [];
   const add = (id, kind, title, page, extra = {}, occurrence = '') =>
@@ -22,10 +64,10 @@ export function attentionSnapshot(store, health, operations = []) {
         .update(JSON.stringify([id, kind, occurrence]))
         .digest('hex'),
     });
-  for (const provider of ['github', 'claude', 'git']) {
+  for (const provider of ['github', store.get('reviewProvider') || 'claude', 'git']) {
     const entry = health?.[provider];
     if (!entry || entry.ok || entry.checking || !entry.issue) continue;
-    const name = { github: 'GitHub', claude: 'Claude', git: 'Git' }[provider];
+    const name = { github: 'GitHub', claude: 'Claude', codex: 'Codex', git: 'Git' }[provider];
     const kind = entry.issue.kind;
     const description =
       {
@@ -80,6 +122,7 @@ export function attentionSnapshot(store, health, operations = []) {
         kind === 'approval' ? 'reviews' : 'activity',
         {
           jobId: j.id,
+          retryable: kind === 'review_failed',
           generation: `${j.sha}:${j.base_branch}`,
           label: `${j.repo} #${j.number}`,
         },
@@ -139,7 +182,7 @@ export function attentionSnapshot(store, health, operations = []) {
     count: visible.length,
     items: visible,
     hasConnectionIssues: items.some((item) => item.category === 'connection'),
-    connectionsChecked: ['github', 'claude', 'git'].every(
+    connectionsChecked: ['github', store.get('reviewProvider') || 'claude', 'git'].every(
       (p) => health?.[p] && !health[p].checking,
     ),
   };

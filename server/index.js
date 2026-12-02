@@ -17,7 +17,7 @@ import {
   validateMergeConfig,
 } from './merging.js';
 import { Engine } from './engine.js';
-import { attentionSnapshot, dismissAttention } from './attention.js';
+import { attentionSnapshot, dismissAttention, retryAttentionReview } from './attention.js';
 import { ConnectionMonitor } from './connections.js';
 import { run, parsePR, remoteRepo, abortAllProcesses, isRepository } from './process.js';
 
@@ -57,7 +57,8 @@ const app = express(),
 let apiKey = process.env.REVIEW_STUDIO_API_KEY || '',
   notifyTimer,
   healthCache = null,
-  authSession = null;
+  authSession = null,
+  attentionRetry = null;
 delete process.env.REVIEW_STUDIO_API_KEY;
 function notify() {
   if (notifyTimer) return;
@@ -67,6 +68,7 @@ function notify() {
   }, 350);
 }
 const connections = new ConnectionMonitor({
+  selectedProvider: () => store.get('reviewProvider'),
   env: () => (apiKey ? { ANTHROPIC_API_KEY: apiKey } : {}),
   notify,
   event: (level, message) => store.event(level, message),
@@ -157,6 +159,66 @@ app.post(
     res.json(attention());
   }),
 );
+app.post(
+  '/api/attention/retry',
+  wrap((req, res) => {
+    const ids = req.body?.ids;
+    if (
+      !Array.isArray(ids) ||
+      !ids.length ||
+      ids.length > 1000 ||
+      ids.some((id) => typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(id))
+    )
+      throw new Error('Expected failed review IDs.');
+    if (attentionRetry?.status === 'running') return res.status(202).json(attentionRetry);
+    const requested = [...new Set(ids)];
+    const eligible = new Map(
+      attention()
+        .items.filter((item) => item.retryable)
+        .map((item) => [item.jobId, item]),
+    );
+    const batch = {
+      status: 'running',
+      total: requested.length,
+      processed: 0,
+      queued: 0,
+      skipped: 0,
+      failed: 0,
+      errors: [],
+    };
+    attentionRetry = batch;
+    notify();
+    void (async () => {
+      try {
+        await health({ force: true, retryAccount: true });
+        for (const id of requested) {
+          const item = eligible.get(id);
+          try {
+            const result = item
+              ? await retryAttentionReview(store, engine, id)
+              : { status: 'skipped' };
+            batch[result.status]++;
+          } catch (error) {
+            batch.failed++;
+            batch.errors.push({ label: item?.label || 'Review', message: error.message });
+            store.event('warning', `Could not queue review retry: ${error.message}`, id);
+          }
+          batch.processed++;
+          notify();
+        }
+      } catch (error) {
+        batch.failed += batch.total - batch.processed;
+        batch.processed = batch.total;
+        batch.errors.push({ label: 'Connection check', message: error.message });
+      } finally {
+        batch.status = 'complete';
+        sendAttention();
+        notify();
+      }
+    })();
+    res.status(202).json(batch);
+  }),
+);
 app.get('/api/events', (req, res) => {
   res.set({
     'Content-Type': 'text/event-stream',
@@ -176,6 +238,7 @@ app.get('/api/state', (_req, res) =>
   res.json({
     settings: store.settings(),
     attention: attention(),
+    attentionRetry,
     repos: store.db.prepare('SELECT * FROM repos WHERE archived=0 ORDER BY id').all(),
     mergeChecks: Object.fromEntries(merging.checks),
     merges: store.db.prepare('SELECT * FROM merges ORDER BY rowid DESC LIMIT 100').all(),
@@ -194,7 +257,7 @@ app.get('/api/state', (_req, res) =>
       })),
     jobs: store.db
       .prepare(
-        `SELECT j.id,j.pr_id,j.sha,j.status,j.position,j.instructions,j.policy,j.model,j.effort,j.created_at,j.started_at,j.finished_at,j.phase,j.error,j.published_url,j.cost,j.retry_count,j.retry_at,j.failure_kind,j.failure_provider,j.recovery_check_at,j.recovery_note,j.recovery_pending,j.recovery_count,p.state AS pr_state,p.repo,p.number,p.title,p.url,p.author,p.base_branch,p.head_branch,p.sha AS current_sha FROM jobs j JOIN prs p ON p.id=j.pr_id WHERE j.status IN ('queued','running','publishing') OR j.id IN (SELECT id FROM jobs ORDER BY created_at DESC LIMIT 500) ORDER BY j.created_at DESC`,
+        `SELECT j.id,j.pr_id,j.sha,j.status,j.position,j.instructions,j.policy,j.provider,j.model,j.effort,j.created_at,j.started_at,j.finished_at,j.phase,j.error,j.published_url,j.cost,j.retry_count,j.provider_retry_count,j.retry_at,j.failure_kind,j.failure_provider,j.recovery_check_at,j.recovery_note,j.recovery_pending,j.recovery_count,p.state AS pr_state,p.repo,p.number,p.title,p.url,p.author,p.base_branch,p.head_branch,p.sha AS current_sha FROM jobs j JOIN prs p ON p.id=j.pr_id WHERE j.status IN ('queued','running','publishing') OR j.id IN (SELECT id FROM jobs ORDER BY created_at DESC LIMIT 500) ORDER BY j.created_at DESC`,
       )
       .all(),
     events: store.db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 120').all(),
@@ -227,6 +290,13 @@ app.patch(
       syncMinutes: (v) => integer(v, 1, 120),
       maxAgeDays: (v) => integer(v, 1, 365),
       ageBasis: (v) => choice(v, ['activity', 'commit']),
+      reviewProvider: (v) => choice(v, ['claude', 'codex']),
+      codexEffort: (v) => choice(v, ['low', 'medium', 'high', 'xhigh']),
+      codexModel: (v) => {
+        text(v, 100);
+        if (!/^[a-zA-Z0-9._:-]+$/.test(v)) throw new Error('Invalid model name.');
+        return v;
+      },
       model: (v) => {
         text(v, 100);
         if (!/^[a-zA-Z0-9._:-]+$/.test(v)) throw new Error('Invalid model name.');
@@ -246,9 +316,13 @@ app.patch(
       validators[key](value);
     }
     if (req.body.paused === false) await health({ force: true, retryAccount: true });
+    const previousProvider = store.get('reviewProvider');
     store.transaction(() => {
       for (const [key, value] of entries) store.set(key, value);
+      if (previousProvider !== store.get('reviewProvider'))
+        store.switchQueuedProvider({ resetRecovery: true });
     });
+    if (previousProvider !== store.get('reviewProvider')) await health({ force: true });
     notify();
     res.json(store.settings());
   }),
@@ -629,14 +703,16 @@ app.get('/api/auth/session', (_req, res) =>
 app.post(
   '/api/auth/login',
   wrap(async (req, res) => {
-    const provider = choice(req.body.provider, ['github', 'claude']);
+    const provider = choice(req.body.provider, ['github', 'claude', 'codex']);
     if (authSession?.status === 'running')
       throw new Error('A sign-in is already in progress. Finish or cancel it first.');
-    const command = provider === 'github' ? 'gh' : 'claude',
+    const command = provider === 'github' ? 'gh' : provider,
       args =
         provider === 'github'
           ? ['auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web']
-          : ['auth', 'login', '--claudeai'];
+          : provider === 'codex'
+            ? ['login']
+            : ['auth', 'login', '--claudeai'];
     const child = spawn(command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {

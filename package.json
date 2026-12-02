@@ -1,6 +1,6 @@
 {
   "name": "review-studio",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -35,15 +35,15 @@
     "@playwright/test": "^1.51.0",
     "@vitejs/plugin-react": "^4.5.0",
     "electron": "^44.7.2",
-    "electron-builder": "^26.15.3",
+    "electron-builder": "^26.18.1",
     "lucide-react": "^0.468.0",
     "prettier": "^3.9.10",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-markdown": "^10.1.0",
-    "vite": "^6.3.5"
+    "vite": "^6.4.6"
   },
-  "description": "Local pull request reviews with Claude Code, GitHub CLI, and a responsive desktop workspace.",
+  "description": "Local pull request reviews with Claude Code or Codex, GitHub CLI, and a responsive desktop workspace.",
   "main": "desktop/main.cjs",
   "license": "MIT",
   "author": "Review Studio",
@@ -120,5 +120,14 @@
     "electron",
     "developer-tools",
     "local-first"
-  ]
+  ],
+  "overrides": {
+    "app-builder-lib": {
+      "minimatch": "11.0.10",
+      "tar": "8.0.3"
+    },
+    "@electron/universal": {
+      "minimatch": "11.0.10"
+    }
+  }
 }

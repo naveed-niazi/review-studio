@@ -21,6 +21,7 @@ export function run(
     outputFile,
     onData,
     env,
+    combineOutput = false,
     maxBytes = 16 * 1024 * 1024,
   } = {},
 ) {
@@ -132,10 +133,14 @@ export function run(
       if (failure) reject(failure);
       else if (code !== 0) {
         let detail = (stderr || stdout).trim().slice(-4000);
-        if (command === 'claude') {
+        if (['claude', 'codex'].includes(command)) {
           for (const line of stdout.trim().split('\n').reverse()) {
             try {
               const event = JSON.parse(line);
+              if (command === 'codex' && ['turn.failed', 'error'].includes(event.type)) {
+                detail = event.error?.message || event.message || detail;
+                break;
+              }
               if (event.type === 'result' && event.is_error) {
                 detail = event.result || event.errors?.join('\n') || detail;
                 break;
@@ -144,7 +149,7 @@ export function run(
           }
         }
         reject(new Error(`${command} exited ${code}: ${detail.slice(-4000)}`));
-      } else resolve(stdout.trim());
+      } else resolve((combineOutput ? stdout + '\n' + stderr : stdout).trim());
     });
   });
 }
@@ -198,7 +203,7 @@ export function claudeResult(output) {
   };
 }
 
-export function normalizeReview(value) {
+export function normalizeReview(value, provider = 'Claude') {
   const lines = value.trim().replace(/\r\n/g, '\n').split('\n');
   const verdicts = [];
   let fence = null;
@@ -219,7 +224,7 @@ export function normalizeReview(value) {
   }
   if (verdicts.length !== 1)
     throw new Error(
-      'Claude did not return one unambiguous review verdict. See Activity for its response.',
+      `${provider} did not return one unambiguous review verdict. See Activity for its response.`,
     );
   // Claude sometimes adds a title or introduction. Move the explicit verdict
   // to the top without dropping any findings or inferring a different verdict.

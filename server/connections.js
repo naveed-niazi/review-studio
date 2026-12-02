@@ -1,6 +1,6 @@
 import { run } from './process.js';
 
-const names = { github: 'GitHub', claude: 'Claude', git: 'Git' };
+const names = { github: 'GitHub', claude: 'Claude', codex: 'Codex', git: 'Git' };
 const transportKinds = new Set(['local_network', 'dns', 'connection']);
 export const MAX_REVIEW_RETRIES = 3;
 export const MAX_DAILY_RECOVERIES = 3;
@@ -8,7 +8,12 @@ export const MAX_DAILY_RECOVERIES = 3;
 export function recoverableReview(job) {
   const issue = classifyFailure(
     job.error,
-    job.failure_provider || (/^claude|^Claude/.test(job.error || '') ? 'claude' : 'github'),
+    job.failure_provider ||
+      (/^codex/i.test(job.error || '')
+        ? 'codex'
+        : /^claude/i.test(job.error || '')
+          ? 'claude'
+          : 'github'),
   );
   return (
     issue.retryable ||
@@ -57,7 +62,7 @@ export function classifyFailure(error, provider = 'github', { health = false } =
     summary = `${name} reported an account or spending limit. Check the account before retrying.`;
   } else if (
     status === 401 ||
-    /authentication_error|not logged in|not authenticated|authentication failed|failed to authenticate|bad credentials|invalid authentication credentials|invalid[ _.-](?:x-)?api[ _.-]key|(?:token|oauth)[ _.-]expired|expired[ _.-](?:token|oauth)|please (?:log|sign) in|(?:gh|claude) auth login|"loggedIn"\s*:\s*false/i.test(
+    /authentication_error|not logged in|not authenticated|authentication failed|failed to authenticate|bad credentials|invalid authentication credentials|invalid[ _.-](?:x-)?api[ _.-]key|(?:token|oauth)[ _.-]expired|expired[ _.-](?:token|oauth)|please (?:log|sign) in|(?:(?:gh|claude) auth login|codex login)|"loggedIn"\s*:\s*false/i.test(
       detail,
     )
   ) {
@@ -98,7 +103,11 @@ export function classifyFailure(error, provider = 'github', { health = false } =
     kind = 'configuration';
     actionRequired = true;
     summary = `${name}'s secure connection could not be verified. Check certificates and proxy settings.`;
-  } else if (/ENOENT|command not found|Unrecognized Claude authentication status/i.test(detail)) {
+  } else if (
+    /ENOENT|command not found|Codex CLI is incompatible|Unrecognized (?:Claude|Codex) authentication status/i.test(
+      detail,
+    )
+  ) {
     kind = 'configuration';
     actionRequired = true;
     summary = `${name}'s CLI is missing or incompatible. Check its installation in Settings.`;
@@ -109,13 +118,13 @@ export function classifyFailure(error, provider = 'github', { health = false } =
     kind = 'interrupted';
     summary = 'The review was interrupted. It will be checked for recovery.';
   } else if (
-    /Claude (?:exited without a result|returned an empty review|did not return (?:a valid|one unambiguous) review verdict)/i.test(
+    /(?:Claude|Codex) (?:exited without (?:a result|a completed review)|returned an (?:empty review|invalid event stream)|did not return (?:a valid|one unambiguous) review verdict)/i.test(
       detail,
     )
   ) {
     kind = 'invalid_review';
-    summary = 'Claude did not return a usable review. It will be checked for recovery.';
-  } else if (provider === 'claude' && !health && /timed out after/i.test(detail)) {
+    summary = `${name} did not return a usable review. It will be checked for recovery.`;
+  } else if (['claude', 'codex'].includes(provider) && !health && /timed out after/i.test(detail)) {
     kind = 'review_timeout';
     summary =
       'The review exceeded its total time limit. It will be checked for recovery; this does not prove a network failure.';
@@ -144,7 +153,11 @@ export function retryDelay(issue, attempt, random = Math.random) {
 }
 
 export async function probeConnectivity() {
-  const endpoints = { github: 'https://api.github.com/', claude: 'https://api.anthropic.com/' };
+  const endpoints = {
+    github: 'https://api.github.com/',
+    claude: 'https://api.anthropic.com/',
+    codex: 'https://chatgpt.com/',
+  };
   return Object.fromEntries(
     await Promise.all(
       Object.entries(endpoints).map(async ([key, url]) => {
@@ -167,6 +180,7 @@ export async function probeConnectivity() {
 
 export class ConnectionMonitor {
   constructor({
+    selectedProvider = () => 'claude',
     command = run,
     env = () => ({}),
     clock = Date.now,
@@ -177,7 +191,17 @@ export class ConnectionMonitor {
     saved = {},
     persist = () => {},
   } = {}) {
-    Object.assign(this, { command, env, clock, random, probe, notify, event, persist });
+    Object.assign(this, {
+      selectedProvider,
+      command,
+      env,
+      clock,
+      random,
+      probe,
+      notify,
+      event,
+      persist,
+    });
     this.reported = structuredClone(saved);
     this.entries = Object.fromEntries(
       Object.entries(this.reported).map(([provider, state]) => [
@@ -202,12 +226,14 @@ export class ConnectionMonitor {
     return {
       github: this.entries.github || checking,
       claude: this.entries.claude || checking,
+      codex: this.entries.codex || checking,
+      reviewProvider: this.selectedProvider(),
       git: this.entries.git || checking,
       checkedAt: this.checkedAt || null,
     };
   }
   ready() {
-    return ['github', 'claude', 'git'].every((key) => this.entries[key]?.ok);
+    return ['github', this.selectedProvider(), 'git'].every((key) => this.entries[key]?.ok);
   }
   assertRequestAllowed(provider) {
     const state = this.reported[provider];
@@ -257,7 +283,7 @@ export class ConnectionMonitor {
     }
     if (
       !force &&
-      ['github', 'claude', 'git'].every((key) => {
+      ['github', 'claude', 'codex', 'git'].every((key) => {
         const due = this.entries[key]?.nextCheckAt || this.reported[key]?.nextCheckAt;
         return due && Date.parse(due) > this.clock();
       })
@@ -274,6 +300,7 @@ export class ConnectionMonitor {
     const definitions = {
       github: ['gh', ['api', 'user', '--jq', '.login']],
       claude: ['claude', ['auth', 'status']],
+      codex: ['codex', ['login', 'status']],
       git: ['git', ['--version']],
     };
     let probePromise;
@@ -297,6 +324,7 @@ export class ConnectionMonitor {
         try {
           let output = await this.command(command, args, {
             timeout: 15000,
+            combineOutput: provider === 'codex',
             env: provider === 'claude' ? this.env() : {},
             signal: this.controller.signal,
           });
@@ -310,7 +338,23 @@ export class ConnectionMonitor {
             if (!auth.loggedIn) throw new Error('Claude is not logged in.');
             output = [auth.email, auth.authMethod].filter(Boolean).join(' · ') || 'Claude account';
           }
-          // Claude auth status is local metadata, not proof that an API credential or balance was repaired.
+          if (provider === 'codex') {
+            if (!/^Logged in using /m.test(output))
+              throw new Error('Unrecognized Codex authentication status. Run codex login.');
+            // Never show API-key suffixes emitted by the CLI's status command.
+            output = /Logged in using ChatGPT/.test(output)
+              ? 'ChatGPT account'
+              : 'Codex CLI account';
+            const help = await this.command('codex', ['exec', '--help'], {
+              timeout: 15000,
+              signal: this.controller.signal,
+            });
+            if (!help.includes('--ignore-user-config') || !help.includes('--ignore-rules'))
+              throw new Error(
+                'Codex CLI is incompatible with isolated reviews. Update the Codex CLI.',
+              );
+          }
+          // Provider auth status is local metadata, not proof that an API credential or balance was repaired.
           if (
             reported?.origin === 'operation' &&
             reported.issue.actionRequired &&

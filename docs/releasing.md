@@ -16,7 +16,7 @@ Find development builds in **Actions → macOS build and release → run → Art
 
 ## Release a version
 
-1. Update `package.json` and `package-lock.json` together, using `npm version 1.1.0 --no-git-tag-version` for example. Update versioned download links in the README and add `docs/releases/<version>.md` with the changes and upgrade notes. The publisher includes this file in the release and refuses to publish without it.
+1. Update `package.json` and `package-lock.json` together, using `npm version 1.1.0 --no-git-tag-version` for example. Update `CHANGELOG.md`, versioned download links in the README, and add `docs/releases/<version>.md` with the changes and upgrade notes. The publisher includes this file in the release and refuses to publish without it.
 2. Open a PR and review the changes. Merge only after relevant CI and packaging checks pass.
 3. Update your checkout and tag the reviewed commit:
 
@@ -49,7 +49,7 @@ Checksums verify file integrity. Provenance links an artifact to its GitHub work
 
 A failed build publishes nothing. If upload or final publication fails, the release stays a draft. After diagnosing the problem, rerun the failed job; the publisher may replace assets in that unpublished draft. It refuses to replace a public release. This repository also enables [GitHub release immutability](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases), which locks published assets and their version tags. Enable that setting under **Settings → General → Releases** when adopting this workflow in another repository. Publish a new version for changes to released binaries, and do not move existing version tags.
 
-No personal GitHub token is needed: release jobs use the repository-scoped Actions token. Claude/GitHub user accounts and API keys are not needed for tests or packaging. Do not add production review credentials to this workflow.
+No personal GitHub token is needed: release jobs use the repository-scoped Actions token. Claude, Codex, and GitHub user accounts and API keys are not needed for tests or packaging. Do not add production review credentials to this workflow.
 
 ## Signing and notarization
 
@@ -57,7 +57,7 @@ Current installers are **ad-hoc signed, unnotarized previews** for Apple Silicon
 
 Ad-hoc signing uses `mac.identity: "-"` to give the app its own bundle identity for native macOS notifications. It does not establish developer identity or bypass Gatekeeper. The build job explicitly enables ad-hoc signing for PR builds, disables certificate auto-discovery, and receives no signing secrets. Keep any future Developer ID signing in a separate protected release job, never in PR builds. A stable release requires an Apple Developer signing identity replacing that setting, notarization configuration, and protected signing credentials. Developer ID signing and notarization are not configured yet. Keep certificates/passwords in protected release secrets or secure local storage, never in Git. Before declaring stable support, validate signing, notarization, Gatekeeper, first-time authentication, encrypted key storage, background behavior, and login startup on a clean Mac.
 
-The known build-tool advisory is recorded in [SECURITY.md](../SECURITY.md). Reassess it before stable distribution. Intel, Windows, and Linux installers require their own validated build and test workflows.
+Dependency security and build-tool overrides are recorded in [SECURITY.md](../SECURITY.md). Reassess them before stable distribution. Intel, Windows, and Linux installers require their own validated build and test workflows.
 
 ## Local packaging
 

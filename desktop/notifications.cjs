@@ -77,7 +77,7 @@ class AttentionNotifier {
         if (
           await this.send({
             title: 'Connections restored',
-            body: 'GitHub, Claude and Git are ready. Your runner settings have not changed.',
+            body: 'GitHub, your review provider and Git are ready. Your runner settings have not changed.',
             page: 'settings',
             silent: !this.prefs.notificationSound,
           })

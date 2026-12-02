@@ -12,6 +12,9 @@ export const defaults = {
   syncMinutes: 8,
   maxAgeDays: 15,
   ageBasis: 'activity',
+  reviewProvider: 'claude',
+  codexModel: 'default',
+  codexEffort: 'medium',
   model: 'sonnet',
   effort: 'medium',
   timeoutMinutes: 30,
@@ -69,9 +72,11 @@ export function createStore(dir) {
       merge_config: 'TEXT',
     },
     jobs: {
+      provider: "TEXT NOT NULL DEFAULT 'claude'",
       config: 'TEXT',
       reviewed_base_branch: 'TEXT',
       retry_count: 'INTEGER NOT NULL DEFAULT 0',
+      provider_retry_count: 'INTEGER NOT NULL DEFAULT 0',
       retry_at: 'TEXT',
       failure_kind: 'TEXT',
       failure_provider: 'TEXT',
@@ -87,8 +92,11 @@ export function createStore(dir) {
       .all()
       .map((c) => c.name);
     for (const [column, definition] of Object.entries(columns))
-      if (!existing.includes(column))
+      if (!existing.includes(column)) {
         db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+        if (table === 'jobs' && column === 'provider_retry_count')
+          db.exec('UPDATE jobs SET provider_retry_count=retry_count');
+      }
   }
   const get = (key) => {
     const r = db.prepare('SELECT value FROM settings WHERE key=?').get(key);
@@ -149,7 +157,7 @@ export function createStore(dir) {
     const id = randomUUID(),
       position = db.prepare('SELECT COALESCE(MAX(position),0)+1 AS n FROM jobs').get().n;
     db.prepare(
-      'INSERT INTO jobs (id,pr_id,sha,status,position,instructions,policy,model,effort,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO jobs (id,pr_id,sha,status,position,instructions,policy,model,effort,created_at,provider) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
     ).run(
       id,
       prId,
@@ -158,9 +166,10 @@ export function createStore(dir) {
       position,
       instructions,
       get('publishPolicy'),
-      get('model'),
-      get('effort'),
+      get(get('reviewProvider') === 'codex' ? 'codexModel' : 'model'),
+      get(get('reviewProvider') === 'codex' ? 'codexEffort' : 'effort'),
       now(),
+      get('reviewProvider'),
     );
     const config = {
       instructions: get('instructions'),
@@ -170,6 +179,23 @@ export function createStore(dir) {
     db.prepare('UPDATE jobs SET config=? WHERE id=?').run(JSON.stringify(config), id);
     event('info', `Queued ${prId}`, id);
     return id;
+  };
+  const switchQueuedProvider = ({ resetRecovery = false } = {}) => {
+    const provider = get('reviewProvider');
+    const model = get(provider === 'codex' ? 'codexModel' : 'model');
+    const effort = get(provider === 'codex' ? 'codexEffort' : 'effort');
+    db.prepare(
+      `UPDATE jobs SET provider=?,model=?,effort=?,retry_at=NULL,provider_retry_count=0,
+      error=NULL,failure_kind=NULL,failure_provider=NULL,phase=NULL
+      WHERE status='queued' AND provider<>?`,
+    ).run(provider, model, effort, provider);
+    if (resetRecovery)
+      db.prepare(
+        `UPDATE jobs SET recovery_check_at=NULL,recovery_count=0,
+      recovery_window=NULL,recovery_pending=1,recovery_note='Provider changed; recovery will recheck this PR.'
+      WHERE status='failed' AND provider<>? AND failure_provider IN ('claude','codex')
+      AND failure_kind IN ('authentication','billing','rate_limit','service','review_timeout','stalled','invalid_review','interrupted','connection','dns','local_network')`,
+      ).run(provider);
   };
   const reorder = (ids) =>
     transaction(() => {
@@ -196,5 +222,6 @@ export function createStore(dir) {
     job,
     enqueue,
     reorder,
+    switchQueuedProvider,
   };
 }

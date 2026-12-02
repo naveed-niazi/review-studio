@@ -1,8 +1,8 @@
 # Review Studio
 
-**Automated GitHub pull request reviews with Claude Code, running from your own machine.**
+**Automated GitHub pull request reviews with Claude Code or Codex, running from your own machine.**
 
-Review Studio brings your repositories, review queue, custom prompts, and publishing controls into one desktop workspace. Connect your existing GitHub CLI and Claude Code accounts, choose repositories, and review PRs in the order that matters to you.
+Review Studio brings your repositories, review queue, custom prompts, and publishing controls into one desktop workspace. Connect your existing GitHub CLI and review-provider accounts, choose repositories, and review PRs in the order that matters to you.
 
 [![CI](https://github.com/naveed-niazi/review-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/naveed-niazi/review-studio/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-7460d5.svg)](LICENSE)
@@ -16,6 +16,8 @@ _All screenshots use fictional repositories and isolated demo data._
 
 - **One place for PR reviews.** Browse open pull requests, target branches, changed files, review results, and actionable errors across repositories.
 - **A queue you control.** Prioritize by dragging, add a specific PR URL, set its review focus, and run up to six reviews concurrently.
+- **Choose your review provider.** Use Claude Code or Codex with existing CLI sign-ins, independent model/effort settings, and provider-aware connection checks. Switching providers moves waiting reviews without interrupting active reviews.
+- **Retry failures together.** Use **Retry failed reviews** in Needs attention, or retry an individual item. The app rechecks GitHub and reports queued, skipped, and failed items.
 - **Your review standards.** Combine shared instructions, repository rules, reusable prompts, and per-PR notes. Toggle checks for tests, analytics, security, and backward compatibility.
 - **Approval or automatic publishing.** Inspect a result before posting, or opt into automatic GitHub reviews. A new installation starts paused with approval required.
 - **Automatic discovery.** Choose the polling interval and age window. Newly discovered PRs and updated commits can join the queue automatically.
@@ -23,7 +25,7 @@ _All screenshots use fictional repositories and isolated demo data._
 - **Native Mac notifications.** Get alerts for reviews needing attention, failed operations, network/account problems, and a stopped engine. Dock and menu-bar counts track outstanding items, even with the window closed. [Notification settings](docs/configuration.md#notifications-and-attention-count).
 - **Background operation.** The Mac app can stay in the menu bar and offers optional start at login in packaged builds.
 
-Review Studio uses Claude Code for analysis and GitHub CLI for repository access. There is no Review Studio account or hosted backend to configure. Review content is sent to Anthropic through Claude Code; this is **not an offline model**.
+Choose **Claude Code** or **Codex** under **Settings & connections → Review workflow → Review provider**. Review Studio uses your selected CLI for analysis and GitHub CLI for repository access. There is no Review Studio account or hosted backend to configure. Review context is sent to Anthropic or OpenAI through the selected CLI; inference is not offline.
 
 ## Review and merge from one dashboard
 
@@ -35,12 +37,12 @@ See the latest review verdict and Action line beside each PR, and open the full 
 
 ## Download for Mac
 
-[**Download Review Studio for Apple Silicon**](https://github.com/naveed-niazi/review-studio/releases/download/v1.3.2/Review-Studio-1.3.2-arm64.dmg) · [Release notes and checksums](https://github.com/naveed-niazi/review-studio/releases/tag/v1.3.2)
+[**Download Review Studio for Apple Silicon**](https://github.com/naveed-niazi/review-studio/releases/download/v1.4.0/Review-Studio-1.4.0-arm64.dmg) · [Release notes and checksums](https://github.com/naveed-niazi/review-studio/releases/tag/v1.4.0)
 
-Requires an Apple Silicon Mac (M-series), macOS 13 or newer, Git, GitHub CLI, and Claude Code. Node.js is bundled in the app; you do not need to install Node.js or clone this repository to use the download. Intel Macs, Windows, and Linux installers are not included.
+Requires an Apple Silicon Mac (M-series), macOS 13 or newer, Git, GitHub CLI, and either Claude Code or a compatible Codex CLI. Node.js is bundled in the app; you do not need to install Node.js or clone this repository to use the download. Intel Macs, Windows, and Linux installers are not included.
 
 1. Download the DMG, open it, and drag **Review Studio** into **Applications**.
-2. Open the app. It detects existing GitHub CLI and Claude Code sign-ins. Install missing CLIs using the links in Settings, then connect your accounts.
+2. Open the app. It detects existing GitHub CLI, Claude Code, and Codex sign-ins. Install missing CLIs using the links in Settings, then connect your accounts and select your review provider.
 3. Add a repository, queue a PR, and start the runner. Reviews require approval before publishing by default.
 
 This download is an **ad-hoc signed, unnotarized preview**, without an Apple Developer ID certificate. macOS may block its first launch. If you trust this download, follow [Apple’s instructions for opening an unidentified developer’s app](https://support.apple.com/en-ie/102445), using **System Settings → Privacy & Security → Open Anyway** after attempting to open it. Start-at-login registration may remain unreliable until Developer ID signing and notarization are configured.
@@ -51,14 +53,15 @@ The current desktop target is **macOS**. Browser/server mode is also available. 
 
 ### 1. Install the prerequisites
 
-| Tool                                                 | Requirement                                                                                            |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| [Node.js](https://nodejs.org/en/download)            | 22.13 or newer, including npm                                                                          |
-| [Git](https://git-scm.com/downloads)                 | Available on your PATH                                                                                 |
-| [GitHub CLI](https://cli.github.com/)                | `gh`, signed into an account with access to your repositories                                          |
-| [Claude Code](https://code.claude.com/docs/en/setup) | Current CLI with `--safe-mode`, `--effort`, and streaming JSON support; an eligible account or API key |
+| Tool                                                 | Requirement                                                                                                                                                  |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Node.js](https://nodejs.org/en/download)            | 22.13 or newer, including npm                                                                                                                                |
+| [Git](https://git-scm.com/downloads)                 | Available on your PATH                                                                                                                                       |
+| [GitHub CLI](https://cli.github.com/)                | `gh`, signed into an account with access to your repositories                                                                                                |
+| [Claude Code](https://code.claude.com/docs/en/setup) | Current CLI with `--safe-mode`, `--effort`, and streaming JSON support; an eligible account or API key                                                       |
+| [Codex](https://developers.openai.com/codex/cli/)    | Alternative to Claude: current CLI with `exec --json`, `--ignore-user-config`, `--ignore-rules`, and read-only sandbox support; a ChatGPT sign-in or API key |
 
-Already using `gh` and `claude`? Review Studio detects your existing sign-ins. If needed, sign in from **Settings & connections**, or use `gh auth login` and `claude auth login` in your terminal.
+Only one review provider is required. Review Studio detects existing CLI sign-ins. If needed, connect from **Settings & connections**, or use `gh auth login`, `claude auth login`, or `codex login` in your terminal.
 
 ### 2. Launch the app
 
@@ -69,7 +72,7 @@ npm ci
 npm run desktop
 ```
 
-If setup needs attention, run `npm run doctor` for a read-only prerequisite check. It reports readiness without printing account details or credentials.
+If setup needs attention, run `npm run doctor` for Claude or `npm run doctor -- --provider codex` for Codex. These commands perform read-only prerequisite checks. They report readiness without printing account details or credentials.
 
 ### 3. Connect a repository and review a PR
 
@@ -94,13 +97,14 @@ Use the [example prompts](examples/prompts/) as starting points. Selecting a sav
 
 ## How reviews work
 
-Review Studio fetches the PR, prepares an isolated Git worktree, and supplies Claude with its diff, description, previous feedback, and your configured instructions. The CLI receives read-only source tools; it does not receive shell or publishing tools. The app validates the result and saves it locally before publishing according to your policy.
+Review Studio fetches the PR, prepares an isolated Git worktree, and supplies the selected provider with its diff, description, previous feedback, and your configured instructions. Claude uses read-only source tools; Codex uses shell commands inside a read-only sandbox. Review prompts prohibit tests, repository execution, modifications, and publication. Personal hooks and project instructions are isolated from reviews. The app validates the result and saves it locally before publishing according to your policy.
 
 - Reviews are **static analysis**. The app does not install project dependencies, execute tests, or run repository code. The tests toggle checks whether appropriate tests accompany a change.
-- Review settings are captured when a job is queued. Requeue a job to apply updated defaults or repository rules.
+- Instructions, checks, and publishing policy are captured when a job is queued. Switching providers updates waiting reviews to that provider’s model and effort; active and completed reviews retain their provider attribution. Requeue to apply other updated defaults or repository rules.
+- Git downloads allow five minutes per fetch by default, configurable from one to five minutes for slower connections.
 - Publishing rechecks the PR’s commit. A review of an outdated commit requires a new review before publication.
 - Blocking findings request changes, except on your own PRs where GitHub requires a comment. Other verdicts post comments; they do not submit a formal GitHub approval.
-- Pause stops new work while active reviews finish. Failures stay visible and require a manual retry.
+- Pause stops new work while active reviews finish. Eligible failures can recover automatically; Needs attention also offers individual and bulk retries. Publication failures are handled separately to avoid repeating an uncertain publication.
 
 Read [workflow and configuration](docs/configuration.md) for discovery, storage, publishing, and cleanup details.
 
@@ -130,6 +134,7 @@ npx playwright install chromium
 npm run test:ui
 ```
 
+- [Changelog](CHANGELOG.md)
 - [Configuration and troubleshooting](docs/configuration.md)
 - [Architecture and extension points](docs/architecture.md)
 - [Packaging and release checklist](docs/releasing.md)
@@ -139,4 +144,4 @@ npm run test:ui
 
 ## License
 
-[MIT](LICENSE). You may use, modify, and distribute Review Studio, including commercially, under the license terms. Claude Code and GitHub are separate products with their own terms and usage limits. Review Studio is an independent project, unaffiliated with Anthropic or GitHub.
+[MIT](LICENSE). You may use, modify, and distribute Review Studio, including commercially, under the license terms. Claude Code, Codex, and GitHub are separate products with their own terms and usage limits. Review Studio is an independent project, unaffiliated with Anthropic, OpenAI, or GitHub.

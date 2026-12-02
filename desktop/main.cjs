@@ -148,6 +148,12 @@ function cliPath() {
   const paths = [
     path.join(home, '.local/bin'),
     '/opt/homebrew/bin',
+    '/Applications/Codex.app/Contents/Resources',
+    '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS',
+    path.join(
+      home,
+      'Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS',
+    ),
     '/usr/local/bin',
     path.join(home, '.volta/bin'),
     path.join(home, '.asdf/shims'),
