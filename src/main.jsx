@@ -313,9 +313,16 @@ function App() {
     );
   const { settings, prs, jobs, repos, health } = state;
   const attention = state.attention || { count: 0, items: [] };
-  const connectionReady = health && ['github', 'claude', 'git'].every((key) => health[key]?.ok);
+  const retryableAttention = attention.items.filter((item) => item.retryable);
+  const retryAttentionBusy = busy['retry-attention'] || state.attentionRetry?.status === 'running';
+  const retryAttention = (items) =>
+    action('retry-attention', () =>
+      api('/api/attention/retry', 'POST', { ids: items.map((item) => item.jobId) }),
+    );
+  const connectionReady =
+    health && ['github', settings.reviewProvider, 'git'].every((key) => health[key]?.ok);
   const connectionProblems = health
-    ? ['github', 'claude', 'git'].filter((key) => !health[key]?.ok)
+    ? ['github', settings.reviewProvider, 'git'].filter((key) => !health[key]?.ok)
     : [];
   const queued = jobs.filter((j) => j.status === 'queued').sort((a, b) => a.position - b.position),
     running = jobs.filter((j) => ['running', 'publishing'].includes(j.status)),
@@ -440,7 +447,7 @@ function App() {
             </span>
             <b>Runs on your machine</b>
             <p>
-              Your repositories. Your Claude.
+              Your repositories. Your reviewer.
               <br />
               One place to review.
             </p>
@@ -484,9 +491,7 @@ function App() {
             <span className="divider" />
             <button className="top-help" onClick={() => navigate('settings')}>
               <Terminal size={15} /> CLI connections{' '}
-              <span
-                className={`dot ${health?.github?.ok && health?.claude?.ok ? 'green' : 'amber'}`}
-              />
+              <span className={`dot ${connectionReady ? 'green' : 'amber'}`} />
             </button>
           </div>
         </header>
@@ -520,7 +525,7 @@ function App() {
                     {page === 'inbox'
                       ? 'A little less context switching. A lot more confidence in what ships.'
                       : page === 'queue'
-                        ? 'Set the order, add context, and let Claude take it from here.'
+                        ? 'Set the order, add context, and let your reviewer take it from here.'
                         : 'Read the findings, follow up, and decide what goes to GitHub.'}
                   </p>
                 </div>
@@ -1014,7 +1019,7 @@ function App() {
                         {j.retry_at && (
                           <p className="retry-note">
                             {connectionLabels[j.failure_kind] || 'Temporary failure'} · Retry{' '}
-                            {j.retry_count} at {nextCheck(j.retry_at)}
+                            {j.provider_retry_count ?? j.retry_count} at {nextCheck(j.retry_at)}
                           </p>
                         )}
                       </button>
@@ -1143,28 +1148,66 @@ function App() {
                   ))}
                 </section>
               )}
+              {state.attentionRetry && (
+                <section className="panel retry-summary" role="status">
+                  <b>
+                    {state.attentionRetry.status === 'running'
+                      ? `Checking reviews ${state.attentionRetry.processed}/${state.attentionRetry.total}…`
+                      : `${state.attentionRetry.queued} reviews queued for retry`}
+                  </b>
+                  <p>
+                    {state.attentionRetry.skipped} skipped · {state.attentionRetry.failed} could not
+                    be queued.
+                    {settings.paused
+                      ? ' Start the runner when you are ready.'
+                      : ' Queued reviews use your selected provider.'}
+                  </p>
+                  {state.attentionRetry.errors.length > 0 && (
+                    <details>
+                      <summary>Show retry errors</summary>
+                      {state.attentionRetry.errors.map((error, index) => (
+                        <p key={index}>
+                          <b>{error.label}</b>: {error.message}
+                        </p>
+                      ))}
+                    </details>
+                  )}
+                </section>
+              )}
               {attention.count > 0 && (
                 <section className="panel attention">
                   <div className="panel-heading">
                     <h2>
                       Needs attention <span className="count">{attention.count}</span>
                     </h2>
-                    <button
-                      className="text-button"
-                      disabled={busy['dismiss-attention']}
-                      onClick={() =>
-                        action(
-                          'dismiss-attention',
-                          () =>
-                            api('/api/attention/dismiss', 'POST', {
-                              keys: attention.items.map((item) => item.dismissalKey),
-                            }),
-                          'Attention items dismissed',
-                        )
-                      }
-                    >
-                      Dismiss all
-                    </button>
+                    <div className="attention-actions">
+                      {retryableAttention.length > 0 && (
+                        <Button
+                          icon={RefreshCw}
+                          busy={retryAttentionBusy}
+                          disabled={retryAttentionBusy}
+                          onClick={() => retryAttention(retryableAttention)}
+                        >
+                          Retry failed reviews ({retryableAttention.length})
+                        </Button>
+                      )}
+                      <button
+                        className="text-button"
+                        disabled={busy['dismiss-attention'] || retryAttentionBusy}
+                        onClick={() =>
+                          action(
+                            'dismiss-attention',
+                            () =>
+                              api('/api/attention/dismiss', 'POST', {
+                                keys: attention.items.map((item) => item.dismissalKey),
+                              }),
+                            'Attention items dismissed',
+                          )
+                        }
+                      >
+                        Dismiss all
+                      </button>
+                    </div>
                   </div>
                   {attention.items.map((item) => (
                     <div key={item.id} className="attention-row">
@@ -1187,6 +1230,16 @@ function App() {
                         </div>
                         <ChevronRight size={16} />
                       </button>
+                      {item.retryable && (
+                        <button
+                          className="text-button attention-dismiss"
+                          aria-label={`Retry ${item.label || item.title}`}
+                          disabled={retryAttentionBusy}
+                          onClick={() => retryAttention([item])}
+                        >
+                          Retry
+                        </button>
+                      )}
                       <button
                         className="text-button attention-dismiss"
                         aria-label={`Dismiss ${item.label || item.title}`}
@@ -1251,7 +1304,7 @@ function App() {
           <span>
             <Layers3 size={13} /> Review Studio
           </span>
-          <span>Built for thoughtful reviews. Powered by Claude Code.</span>
+          <span>Built for thoughtful reviews. Powered by Claude Code or Codex.</span>
           <span>v{__APP_VERSION__}</span>
         </footer>
       </main>
@@ -1328,7 +1381,7 @@ function PageHead({ eyebrow, title, description, children }) {
   );
 }
 function Welcome({ health, onContinue }) {
-  const ready = health.github.ok && health.claude.ok && health.git.ok;
+  const ready = health.github.ok && health[health.reviewProvider || 'claude']?.ok && health.git.ok;
   return (
     <Modal
       title="Welcome to Review Studio"
@@ -1344,7 +1397,11 @@ function Welcome({ health, onContinue }) {
       </div>
       {[
         ['github', 'GitHub CLI', Github],
-        ['claude', 'Claude Code', Sparkles],
+        [
+          health.reviewProvider || 'claude',
+          health.reviewProvider === 'codex' ? 'Codex' : 'Claude Code',
+          Sparkles,
+        ],
         ['git', 'Git', GitBranch],
       ].map(([key, title, Icon]) => (
         <div className="welcome-check" key={key}>
@@ -1408,7 +1465,7 @@ function AddPR({ state, close, action, busy }) {
         </label>
         <TemplatePicker templates={state.templates} onSelect={setInstructions} />
         <label>
-          What should Claude focus on? <span className="optional">Optional</span>
+          What should the reviewer focus on? <span className="optional">Optional</span>
           <textarea
             value={instructions}
             onChange={(e) => setInstructions(e.target.value)}
@@ -2050,6 +2107,12 @@ function Settings({ state, action, busy, refresh, showToast }) {
             Sparkles,
             'Use your existing Claude subscription or an Anthropic API key.',
           ],
+          [
+            'codex',
+            'Codex',
+            Terminal,
+            'Use your existing Codex CLI sign-in with ChatGPT or an API key.',
+          ],
         ].map(([id, title, Icon, description]) => (
           <section key={id} className="panel connection-card">
             <div>
@@ -2085,7 +2148,9 @@ function Settings({ state, action, busy, refresh, showToast }) {
                 href={
                   id === 'github'
                     ? 'https://cli.github.com/'
-                    : 'https://code.claude.com/docs/en/setup'
+                    : id === 'codex'
+                      ? 'https://developers.openai.com/codex/cli/'
+                      : 'https://code.claude.com/docs/en/setup'
                 }
                 target="_blank"
                 rel="noreferrer"
@@ -2101,7 +2166,14 @@ function Settings({ state, action, busy, refresh, showToast }) {
           <div className="section-title">
             <Terminal size={21} />
             <div>
-              <h2>{auth.provider === 'github' ? 'GitHub' : 'Claude'} sign-in</h2>
+              <h2>
+                {auth.provider === 'github'
+                  ? 'GitHub'
+                  : auth.provider === 'codex'
+                    ? 'Codex'
+                    : 'Claude'}{' '}
+                sign-in
+              </h2>
               <p>Follow the browser flow. If a code or Enter is requested, use the input below.</p>
             </div>
             <Badge
@@ -2153,7 +2225,7 @@ function Settings({ state, action, busy, refresh, showToast }) {
             <Code2 size={20} />
           </span>
           <div>
-            <h2>Use an API key instead</h2>
+            <h2>Use a Claude API key instead</h2>
             <p>
               {window.reviewStudio
                 ? 'Optional. The desktop app encrypts saved keys using your operating system’s secure storage.'
@@ -2298,14 +2370,46 @@ function Settings({ state, action, busy, refresh, showToast }) {
             <small>1–6 simultaneous reviews</small>
           </label>
           <label>
-            Claude model
-            <input value={form.model} onChange={(e) => patch('model', e.target.value)} />
-            <small>Use default for your CLI’s model, or a model alias/ID</small>
+            Review provider
+            <select
+              aria-label="Review provider"
+              value={form.reviewProvider}
+              onChange={(e) => patch('reviewProvider', e.target.value)}
+            >
+              <option value="claude">Claude Code</option>
+              <option value="codex">Codex</option>
+            </select>
+            <small>
+              Applies to new and waiting reviews, including automatic recovery. Running reviews
+              finish with their current provider.
+            </small>
+          </label>
+          <label>
+            {form.reviewProvider === 'codex' ? 'Codex model' : 'Claude model'}
+            <input
+              value={form.reviewProvider === 'codex' ? form.codexModel : form.model}
+              onChange={(e) =>
+                patch(form.reviewProvider === 'codex' ? 'codexModel' : 'model', e.target.value)
+              }
+            />
+            <small>
+              {form.reviewProvider === 'codex'
+                ? 'Use default for the Codex default model, or a supported model ID. Personal CLI configuration is isolated from reviews.'
+                : 'Use default for your CLI’s model, or a model alias/ID'}
+            </small>
           </label>
           <label>
             Review effort
-            <select value={form.effort} onChange={(e) => patch('effort', e.target.value)}>
-              {['low', 'medium', 'high', 'xhigh', 'max'].map((v) => (
+            <select
+              value={form.reviewProvider === 'codex' ? form.codexEffort : form.effort}
+              onChange={(e) =>
+                patch(form.reviewProvider === 'codex' ? 'codexEffort' : 'effort', e.target.value)
+              }
+            >
+              {(form.reviewProvider === 'codex'
+                ? ['low', 'medium', 'high', 'xhigh']
+                : ['low', 'medium', 'high', 'xhigh', 'max']
+              ).map((v) => (
                 <option key={v}>{v}</option>
               ))}
             </select>
@@ -2331,6 +2435,20 @@ function Settings({ state, action, busy, refresh, showToast }) {
             />
           </label>
           <label>
+            Git download timeout (minutes)
+            <input
+              type="number"
+              min="1"
+              max="5"
+              value={form.gitFetchTimeoutMinutes}
+              onChange={(e) => patch('gitFetchTimeoutMinutes', Number(e.target.value))}
+            />
+            <small>
+              Allow up to 5 minutes per PR or base-commit download on slower connections. Applies to
+              the next download, including retries.
+            </small>
+          </label>
+          <label>
             Inactivity timeout (minutes)
             <input
               type="number"
@@ -2339,7 +2457,9 @@ function Settings({ state, action, busy, refresh, showToast }) {
               value={form.stallMinutes}
               onChange={(e) => patch('stallMinutes', Number(e.target.value))}
             />
-            <small>Retry stalled reviews sooner. Output from Claude resets this timer.</small>
+            <small>
+              Retry stalled reviews sooner. Output from your review provider resets this timer.
+            </small>
           </label>
           <label>
             Failed review recheck (minutes)
@@ -2591,7 +2711,7 @@ function Detail({ modal, state, close, action, busy, setModal }) {
         </span>
         {job && (
           <span>
-            {job.model} · {job.effort} effort
+            {job.provider === 'codex' ? 'Codex' : 'Claude'} · {job.model} · {job.effort} effort
           </span>
         )}
         <a href={data?.url} target="_blank" rel="noreferrer">
@@ -2832,7 +2952,7 @@ function Detail({ modal, state, close, action, busy, setModal }) {
               icon={Sparkles}
               title={
                 job?.status === 'running'
-                  ? 'Claude is reviewing this change'
+                  ? `${job.provider === 'codex' ? 'Codex' : 'Claude'} is reviewing this change`
                   : 'No review result yet'
               }
             >

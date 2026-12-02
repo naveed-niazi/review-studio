@@ -26,7 +26,7 @@ const files = listPackage(archive).map((file) => file.replace(/^\//, ''));
 for (const file of files) {
   assert.ok(roots.has(file.split('/')[0]), `Unexpected archive entry: ${file}`);
   assert.ok(
-    !/(^|\/)(?:\.env(?:\.|$)|\.review-studio|studio\.sqlite|api-key\.encrypted|app\.pid|responses|worktrees|repositories)(\/|$)|\.(?:sqlite|log|pem|key|p12|pfx)$/.test(
+    !/(^|\/)(?:\.env(?:\.|$)|\.review-studio|\.codex|\.claude|auth\.json|credentials\.json|studio\.sqlite|api-key\.encrypted|app\.pid|responses|worktrees|repositories)(\/|$)|\.(?:sqlite|log|pem|key|p12|pfx)$/.test(
       file,
     ),
     `Private artifact: ${file}`,
@@ -39,7 +39,7 @@ for (const file of files) {
     assert.ok(bytes.equals(readFileSync(file)), `Packaged source mismatch: ${file}`);
   if (!/\.(?:js|cjs|json|html|css|txt|md)$/.test(file)) continue;
   assert.ok(
-    !/\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|sk-ant-[A-Za-z0-9_-]{20,})\b|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\/(?:Users|home)\/(?!runner(?:\/|\b)|you(?:\/|\b))[^/\s"']+\//.test(
+    !/\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\/(?:Users|home)\/(?!runner(?:\/|\b)|you(?:\/|\b))[^/\s"']+\//.test(
       bytes.toString(),
     ),
     `Possible private content: ${file}`,

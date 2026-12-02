@@ -24,6 +24,7 @@ const roots = new Set([
 ]);
 const rootFiles = new Set([
   'README.md',
+  'CHANGELOG.md',
   'LICENSE',
   'CONTRIBUTING.md',
   'SECURITY.md',
@@ -47,6 +48,8 @@ const patterns = [
   ['private key', /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/],
   ['GitHub credential', /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b/],
   ['Anthropic credential', /\bsk-ant-[A-Za-z0-9_-]{20,}/],
+  ['OpenAI credential', /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}\b/],
+  ['JWT credential', /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/],
   ['AWS access key', /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/],
   ['credential in URL', /https?:\/\/[^\s/@]+:[^\s/@]+@/],
   ['personal absolute path', /\/(?:Users|home)\/(?!you(?:\/|\b)|runner(?:\/|\b))[^/\s"']+\//],
@@ -56,7 +59,7 @@ for (const file of paths) {
   if (!rootFiles.has(file) && !assets.has(file) && !roots.has(file.split('/')[0]))
     problems.push(`${file}: outside publication allowlist`);
   if (
-    /(^|\/)(?:node_modules|\.data|\.review-studio|worktrees|responses|repositories|dist|release)(\/|$)|\.(?:sqlite(?:-wal|-shm)?|db|log|pem|key|p12|pfx|tgz)$|(^|\/)\.env(?:\.|$)/i.test(
+    /(^|\/)(?:node_modules|\.data|\.review-studio|\.codex|\.claude|auth\.json|credentials\.json|worktrees|responses|repositories|dist|release)(\/|$)|\.(?:sqlite(?:-wal|-shm)?|db|log|pem|key|p12|pfx|tgz)$|(^|\/)\.env(?:\.|$)/i.test(
       file,
     )
   )

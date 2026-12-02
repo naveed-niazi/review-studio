@@ -9,7 +9,7 @@ React UI ── HTTP / server-sent events ── Express API
                                            │
                                      review engine
                                       /         \
-                                 GitHub CLI   Claude Code CLI
+                                 GitHub CLI   Review provider CLI
                                       \         /
                                    Git worktrees
 
@@ -23,6 +23,8 @@ folder picker, and OS-backed API-key storage.
 | `server/store.js`        | Schema, safe defaults, durable jobs, queue ordering, settings snapshots                |
 | `server/engine.js`       | PR discovery, worktrees, prompts, review output validation, publishing                 |
 | `server/connections.js`  | Failure classification, persisted recovery state, connectivity diagnostics and backoff |
+| `server/providers.js`    | Codex command configuration, completed-turn parsing, portable source references        |
+| `server/attention.js`    | Attention snapshots, persistent dismissal, and validated individual/bulk retries       |
 | `server/process.js`      | Subprocess execution, cancellation, timeouts, repository parsing                       |
 | `server/rules.js`        | Built-in checks and validation                                                         |
 | `src/main.jsx`           | Workspace pages, queue, repository forms, review details, settings                     |
@@ -38,12 +40,12 @@ folder picker, and OS-backed API-key storage.
 ## Review lifecycle
 
 1. Sync PR metadata asynchronously and notify the UI through server-sent events. Cached state requests never wait for GitHub.
-2. Queue a PR and capture its model, effort, publishing policy, and effective instructions/checks.
+2. Queue a PR and capture its provider, model, effort, publishing policy, and effective instructions/checks.
 3. Fetch the exact head commit and create a detached worktree. Serialize Git operations per clone while allowing reviews across worktrees to run concurrently.
-4. Supply Claude the diff and context with read-only tools. Do not grant shell access, repository hooks, or publishing tools.
+4. Supply the selected provider with the diff and context. Claude uses read-only source tools; Codex uses `exec --json` in a read-only sandbox with isolated configuration. Both receive the same review checks, continuity rules, and verdict requirements. Publishing remains an application operation.
 5. Validate successful CLI completion and a recognized, unambiguous verdict. Save the result or an actionable failure.
 6. Hold for approval or publish automatically. Recheck the current head and use a per-job marker to reconcile uncertain network outcomes without duplicate publication.
-7. Recheck eligible failed jobs against current GitHub state with persisted deadlines and a daily recovery budget. Preserve cancellations, pauses and original configuration for retries of the same commit.
+7. Changing provider rebinds waiting reviews while preserving active/completed attribution. Provider retry budgets are separate from total attempt numbers so logs are not overwritten. Recheck eligible failed jobs against current GitHub state with persisted deadlines and a daily recovery budget. Preserve cancellations, pauses and original configuration for retries of the same commit.
 8. Remove temporary context/worktrees and report cleanup failures. Retain review history and raw CLI responses locally.
 
 ## Extension points
@@ -58,7 +60,7 @@ folder picker, and OS-backed API-key storage.
 
 Bind only to loopback. Validate Host/Origin and require the session token for mutations. Treat PR descriptions, diffs, comments, and model output as untrusted content. Keep Electron sandboxing and context isolation enabled; expose only narrow IPC operations and verify senders. Credentials must never be included in state responses or committed fixtures.
 
-The CLI’s read-only tool configuration limits available actions; it is not an operating-system sandbox or a guarantee against prompt injection. Human review remains valuable, especially before enabling automatic publication. See [SECURITY.md](../SECURITY.md).
+Claude’s tool allowlist and Codex’s read-only sandbox limit available actions. Neither guarantees correct findings or eliminates prompt-injection risk. Human review remains valuable, especially before enabling automatic publication. See [SECURITY.md](../SECURITY.md).
 
 ## Merge lifecycle
 

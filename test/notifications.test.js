@@ -326,3 +326,26 @@ test('dismissing an outage does not announce recovery and a later outage alerts 
   assert.equal(desktop.badges.at(-1), 1);
   assert.equal(desktop.notifications.length, 3);
 });
+
+test('only the selected review provider contributes connection alerts and badges', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'review-studio-provider-attention-'));
+  const store = createStore(dir);
+  try {
+    const health = {
+      ...healthy,
+      codex: { ok: true },
+      claude: { ok: false, issue: { kind: 'rate_limit' } },
+    };
+    assert.equal(attentionSnapshot(store, health).hasConnectionIssues, true);
+    store.set('reviewProvider', 'codex');
+    const snapshot = attentionSnapshot(store, health);
+    assert.equal(snapshot.count, 0);
+    assert.equal(snapshot.hasConnectionIssues, false);
+    assert.equal(snapshot.connectionsChecked, true);
+    health.codex = { ok: false, issue: { kind: 'authentication' } };
+    assert.equal(attentionSnapshot(store, health).items[0].title, 'Codex sign-in needs attention');
+  } finally {
+    store.db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

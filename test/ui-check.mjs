@@ -1,7 +1,7 @@
 // Isolated UI acceptance test. Uses fake CLI executables, never production accounts.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 process.env.REVIEW_STUDIO_FIXTURE_ONLY = '1';
 const { startFixture } = await import('./http.test.js');
 const fixture = await startFixture();
@@ -46,6 +46,8 @@ try {
   await page.getByText('Analytics accompany feature changes', { exact: true }).click();
   await page.getByLabel('Parallel reviews').fill('3');
   await page.getByLabel('Inactivity timeout (minutes)').fill('4');
+  assert.equal(await page.getByLabel('Git download timeout (minutes)').inputValue(), '5');
+  await page.getByLabel('Git download timeout (minutes)').fill('3');
   await page.getByLabel('Failed review recheck (minutes)').fill('6');
   await page.getByLabel('Sync interval (minutes)').fill('11');
   await page.getByLabel('Age measured from').selectOption('commit');
@@ -56,6 +58,7 @@ try {
   assert.equal(state.settings.checks.analytics, true);
   assert.equal(state.settings.concurrency, 3);
   assert.equal(state.settings.stallMinutes, 4);
+  assert.equal(state.settings.gitFetchTimeoutMinutes, 3);
   assert.equal(state.settings.retryFailedMinutes, 6);
   assert.equal(state.settings.autoRetryFailed, true);
   assert.equal(state.settings.syncMinutes, 11);
@@ -85,9 +88,30 @@ try {
     (await (await page.request.get(fixture.url + '/api/state')).json()).settings.paused,
     true,
   );
+  await page.getByRole('button', { name: 'Settings & connections', exact: true }).click();
+  await page.getByRole('heading', { name: 'Codex', exact: true }).waitFor();
+  await page.getByLabel('Review provider', { exact: true }).selectOption('codex');
+  assert.equal(await page.getByLabel('Codex model').inputValue(), 'default');
+  await page.getByLabel('Review effort').selectOption('high');
+  await page.getByRole('button', { name: 'Save workflow settings' }).click();
+  await page.getByRole('status').filter({ hasText: 'Workflow settings saved' }).waitFor();
+  let providerState = await (await page.request.get(fixture.url + '/api/state')).json();
+  assert.equal(providerState.settings.reviewProvider, 'codex');
+  assert.equal(providerState.health.claude.ok, false);
+  assert.equal(providerState.health.codex.ok, true);
+  assert.equal(providerState.jobs[0].provider, 'codex');
+  await page.reload();
+  await page.getByRole('button', { name: 'Settings & connections', exact: true }).click();
+  assert.equal(await page.getByLabel('Review provider', { exact: true }).inputValue(), 'codex');
+  assert.equal(await page.locator('main > .banner.warning').count(), 0);
+  await page.screenshot({ path: '/tmp/review-studio-codex-settings.png', fullPage: true });
+  await page.getByLabel('Review provider', { exact: true }).selectOption('claude');
+  await page.getByRole('button', { name: 'Save workflow settings' }).click();
+  await page.getByRole('status').filter({ hasText: 'Workflow settings saved' }).waitFor();
   await fixture.setClaudeFailure(null);
   await page.request.get(fixture.url + '/api/health');
   await page.locator('.connection-problems').waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Repositories', exact: true }).click();
   await page.getByRole('button', { name: 'Add repository', exact: true }).click();
   await page.getByRole('button', { name: 'Browse repositories', exact: true }).click();
   await page.getByRole('button', { name: /acme\/new-project/ }).click();
@@ -144,7 +168,7 @@ try {
   await page.screenshot({ path: 'build/merge-preview.png', fullPage: true });
   await page.getByRole('button', { name: 'Confirm squash and merge', exact: true }).click();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
-  assert.equal(await page.locator('.pr-row').count(), 0);
+  await expect(page.locator('.pr-row')).toHaveCount(0);
   const merged = await (await page.request.get(fixture.url + '/api/state')).json();
   assert.equal(merged.merges[0].method, 'squash');
   assert.equal(merged.merges[0].status, 'merged');
@@ -226,6 +250,27 @@ try {
   assert.equal(await page.getByRole('heading', { name: /Needs attention/ }).count(), 1);
   await page.screenshot({ path: '/tmp/review-studio-smart-recovery.png', fullPage: true });
   await page.unroute('**/api/state');
+  fixture.seedFailedReviews(['acme/web-app#104', 'acme/web-app#106']);
+  await page.reload();
+  await page.getByRole('button', { name: /^Activity/ }).click();
+  await page.getByRole('button', { name: 'Retry acme/web-app #104', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Retry failed reviews (2)', exact: true }).waitFor();
+  await page.setViewportSize({ width: 820, height: 1000 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await page.screenshot({ path: '/tmp/review-studio-bulk-retry-small.png', fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.screenshot({ path: '/tmp/review-studio-bulk-retry.png', fullPage: true });
+  await page.getByRole('button', { name: 'Retry failed reviews (2)', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: '2 reviews queued for retry' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: /Retry failed reviews/ }).count(), 0);
+  const retried = await (await page.request.get(fixture.url + '/api/state')).json();
+  assert.equal(retried.settings.paused, true);
+  assert.equal(
+    retried.jobs.filter(
+      (j) => ['acme/web-app#104', 'acme/web-app#106'].includes(j.pr_id) && j.status === 'queued',
+    ).length,
+    2,
+  );
   fixture.seedAttention();
   await page.reload();
   await page.getByRole('button', { name: /^Activity/ }).click();

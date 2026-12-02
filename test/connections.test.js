@@ -11,9 +11,13 @@ function fixture(options = {}) {
   const monitor = new ConnectionMonitor({
     clock: () => time,
     random: () => 0,
-    command: async (cmd) => {
+    command: async (cmd, args) => {
       calls.push(cmd);
       if (failures[cmd]) throw new Error(failures[cmd]);
+      if (cmd === 'codex')
+        return args.includes('--help')
+          ? '--ignore-user-config --ignore-rules'
+          : 'Logged in using ChatGPT';
       return cmd === 'claude' ? JSON.stringify({ loggedIn, email: 'account@example.com' }) : 'ok';
     },
     probe: async () => ({ github: { reachable: false }, claude: { reachable: false } }),
@@ -96,13 +100,13 @@ test('transport diagnosis is qualified and recovery waits until due', async () =
   assert.match(status.github.issue.diagnosis, /wider outage is also possible/);
   assert.equal(f.monitor.ready(), false);
   await f.monitor.refresh();
-  assert.equal(f.calls.length, 3);
+  assert.equal(f.calls.length, 5);
   delete f.failures.gh;
   f.advance(15000);
   status = await f.monitor.refresh();
   assert.equal(status.github.ok, true);
   assert.equal(f.monitor.ready(), true);
-  assert.deepEqual(f.calls, ['gh', 'claude', 'git', 'gh']);
+  assert.deepEqual(f.calls, ['gh', 'claude', 'codex', 'git', 'codex', 'gh']);
   assert.deepEqual(f.saved(), {});
 });
 
@@ -209,7 +213,7 @@ test('closing cancels health commands and prevents persistence after shutdown', 
   const refresh = f.monitor.refresh();
   f.monitor.close();
   await refresh;
-  assert.equal(aborted, 3);
+  assert.equal(aborted, 4);
   assert.equal(persisted, 0);
 });
 
@@ -225,4 +229,44 @@ test('explicit service Retry-After blocks new API requests and forced checks unt
   assert.doesNotThrow(() => f.monitor.assertRequestAllowed('github'));
   await f.monitor.refresh();
   assert.equal(f.monitor.ready(), true);
+});
+
+test('selected provider gates reviews independently of the other provider limit or installation', async () => {
+  let selected = 'claude';
+  const f = fixture({ selectedProvider: () => selected });
+  await f.monitor.refresh();
+  f.monitor.report(new Error("You've hit your usage limit. HTTP 429"), 'claude');
+  assert.equal(f.monitor.ready(), false);
+  selected = 'codex';
+  assert.equal(f.monitor.ready(), true);
+  f.monitor.report(new Error('codex timed out after 30 minutes'), 'codex');
+  assert.equal(f.monitor.ready(), true); // review timeout is not a connection outage
+  f.monitor.report(new Error('HTTP 401 invalid token'), 'codex');
+  assert.equal(f.monitor.ready(), false);
+  assert.equal(f.monitor.snapshot().codex.issue.provider, 'codex');
+  await f.monitor.refresh({ force: true, retryAccount: true });
+  assert.equal(f.monitor.ready(), true);
+  assert.equal(f.monitor.snapshot().claude.issue.kind, 'rate_limit');
+  f.monitor.close();
+});
+
+test('Codex connection checks reject incompatible CLI and hide credential fragments', async () => {
+  for (const compatible of [true, false]) {
+    const f = fixture({
+      selectedProvider: () => 'codex',
+      command: async (cmd, args, opts) => {
+        if (cmd === 'claude') return '{"loggedIn":true}';
+        if (cmd !== 'codex') return 'ok';
+        if (args.includes('--help'))
+          return compatible ? '--ignore-user-config --ignore-rules' : 'old CLI';
+        assert.equal(opts.combineOutput, true);
+        return 'Logged in using an API key - sk-secret-suffix';
+      },
+    });
+    await f.monitor.refresh();
+    assert.equal(f.monitor.ready(), compatible);
+    assert.ok(!JSON.stringify(f.monitor.snapshot()).includes('sk-secret'));
+    if (!compatible) assert.equal(f.monitor.snapshot().codex.issue.kind, 'configuration');
+    f.monitor.close();
+  }
 });
